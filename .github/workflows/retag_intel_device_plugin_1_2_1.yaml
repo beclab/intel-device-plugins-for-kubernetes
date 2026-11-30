@@ -1,0 +1,43 @@
+name: Retag Intel device plugin 1.2.1
+
+on: workflow_dispatch
+
+permissions: {}
+
+jobs:
+  retag:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: beclab/intel-device-plugin
+      INDEX_DIGEST: sha256:c5cc59541f9910fd6fb5eed8a44f6abf58568c8a7dcb91af9004e17fe47923b4
+      AMD64_DIGEST: sha256:266bf1e8809c3ee35a9932dc97359558e000dfa8efb38fe17e48323722dca385
+    steps:
+      - name: Log in to Docker Hub
+        uses: docker/login-action@465a07811f14bebb1938fbed4728c6a1ff8901fc # v2, as used for 1.2.1
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PASS }}
+
+      - name: Publish the existing amd64 manifest
+        shell: bash
+        run: |
+          tag="$IMAGE:1.2.1"
+          tag_digest() {
+            docker buildx imagetools inspect "$tag" --raw | sha256sum | cut -d " " -f 1
+          }
+
+          current="sha256:$(tag_digest)"
+          if [[ "$current" == "$AMD64_DIGEST" ]]; then
+            echo "$tag already points to $AMD64_DIGEST"
+            exit 0
+          fi
+          if [[ "$current" != "$INDEX_DIGEST" ]]; then
+            echo "Unexpected digest for $tag: $current" >&2
+            exit 1
+          fi
+
+          docker buildx imagetools create --prefer-index=false --tag "$tag" "$IMAGE@$AMD64_DIGEST"
+          published="sha256:$(tag_digest)"
+          echo "$tag now points to $published"
+          [[ "$published" == "$AMD64_DIGEST" ]]
