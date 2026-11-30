@@ -12,6 +12,8 @@ on:
 jobs:
   publish_dockerhub_amd64:
     runs-on: ubuntu-latest
+    env:
+      IMAGE: beclab/intel-device-plugin:${{ inputs.tags }}
     steps:
       - name: Check out the repo
         uses: actions/checkout@v3
@@ -24,8 +26,17 @@ jobs:
         uses: docker/build-push-action@v3
         with:
           push: true
-          tags: beclab/intel-device-plugin:${{ github.event.inputs.tags }}
+          tags: ${{ env.IMAGE }}
           file: build/docker/intel-gpu-plugin.Dockerfile
           build-args: |
             VXPU_BUILDER=beclab/vxpu_builder:${{ github.event.inputs.vxpu_builder_tag }}
           platforms: linux/amd64
+          # The Olares offline packager expects the tag to point directly to an image manifest.
+          provenance: false
+          sbom: false
+      - name: Verify published image manifest
+        shell: bash
+        run: |
+          docker buildx imagetools inspect --raw "$IMAGE" |
+            jq -e '.mediaType == "application/vnd.oci.image.manifest.v1+json" or
+                   .mediaType == "application/vnd.docker.distribution.manifest.v2+json"'
