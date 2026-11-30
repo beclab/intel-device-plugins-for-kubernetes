@@ -312,7 +312,7 @@ func TestHAMIAllocateMemorySlice(t *testing.T) {
 
 	cresp := resp.ContainerResponses[0]
 	if cresp.Envs["VXPU_DEVICE_PCI_0"] != testBDF || cresp.Envs["CUDA_DEVICE_MEMORY_LIMIT_0"] != "4096m" ||
-		cresp.Envs["CUDA_DEVICE_MEMORY_SHARED_CACHE"] != vxpuCacheFile {
+		cresp.Envs["CUDA_DEVICE_MEMORY_SHARED_CACHE"] != vxpuCacheFile || cresp.Envs["VXPU_ACCOUNT_DRIVER_MEMORY"] != "1" {
 		t.Errorf("envs %v", cresp.Envs)
 	}
 
@@ -367,6 +367,33 @@ func TestHAMIAllocateExclusiveSetsNoLimit(t *testing.T) {
 
 	if _, ok := envs["CUDA_DEVICE_MEMORY_LIMIT_0"]; ok {
 		t.Errorf("Exclusive got a memory limit: %v", envs)
+	}
+
+	if _, ok := envs["VXPU_ACCOUNT_DRIVER_MEMORY"]; ok {
+		t.Errorf("Exclusive got driver memory accounting: %v", envs)
+	}
+}
+
+func TestHAMIMemorySliceRespectsDriverMemoryEnv(t *testing.T) {
+	uuid := hamiCardUUID(testNode, testBDF)
+	f := newAllocFixture(t, ";"+uuid+",Intel,4352,0,1:;", nil)
+	ctr := &f.pod.Spec.Containers[1]
+	devices := []hamiDevice{{uuid: uuid, memMiB: 4352, shareMode: shareModeMemSlicing}}
+
+	for _, env := range []corev1.EnvVar{
+		{Name: "VXPU_ACCOUNT_DRIVER_MEMORY", Value: "0"},
+		{Name: "VXPU_ACCOUNT_DRIVER_MEMORY", ValueFrom: &corev1.EnvVarSource{
+			ConfigMapKeyRef: &corev1.ConfigMapKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "vxpu"}, Key: "account"},
+		}},
+	} {
+		ctr.Env = []corev1.EnvVar{env}
+		resp, err := f.dp.vgpuContainerResponse(f.pod, ctr, devices)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := resp.Envs[env.Name]; ok {
+			t.Errorf("plugin overrides explicit env %+v", env)
+		}
 	}
 }
 

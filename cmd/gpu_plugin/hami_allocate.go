@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +47,7 @@ const (
 	hamiAssignedNodeAnnotation = "hami.io/vgpu-node"
 	// MiB HAMi booked per container beyond its memory quota.
 	hamiMemoryReserveAnnotation = "gpu.bytetrade.io/vxpu-memory-reserve"
+	vxpuDriverMemoryEnv         = "VXPU_ACCOUNT_DRIVER_MEMORY"
 
 	hamiBindAllocating = "allocating"
 	hamiBindSuccess    = "success"
@@ -269,6 +271,12 @@ func (dp *devicePlugin) vgpuContainerResponse(pod *corev1.Pod, ctr *corev1.Conta
 		klog.Warningf("hami: libvxpu is not installed, %s/%s container %s can see every card", pod.Namespace, pod.Name, ctr.Name)
 
 		return cresp, nil
+	}
+
+	// Driver accounting disables NEO's allocation cache. Enable it for memory
+	// slices and let kubelet resolve an explicit container env (including valueFrom).
+	if limited && !slices.ContainsFunc(ctr.Env, func(env corev1.EnvVar) bool { return env.Name == vxpuDriverMemoryEnv }) {
+		cresp.Envs[vxpuDriverMemoryEnv] = "1"
 	}
 
 	if err := dp.injectVXPU(cresp, pod, ctr); err != nil {

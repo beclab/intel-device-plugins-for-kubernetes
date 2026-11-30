@@ -247,7 +247,9 @@ Each discrete card is advertised `-shared-dev-num` times as `intel.com/vgpu`, an
   `gpu.bytetrade.io/vxpu-memory-reserve`), and keeps
   the container's ledger in `<vxpu-host-dir>/containers/<pod UID>_<container>`. A container setting
   `CUDA_DISABLE_CONTROL=true` gets no preload. A container that also requests `nvidia.com/gpu` is
-  rejected.
+  rejected. For a memory slice the plugin defaults `VXPU_ACCOUNT_DRIVER_MEMORY` to `1`, so the
+  quota includes driver-reported local memory. Set it to `0` in the container's `env` to opt out.
+  Exclusive allocations do not enable this mode.
 
 The DaemonSet has to provide the `NODE_NAME` env, mount `-vxpu-host-dir` from the host at the same
 path, and run with a service account that may get and patch nodes, and get, list and patch pods.
