@@ -311,7 +311,7 @@ func TestHAMIAllocateMemorySlice(t *testing.T) {
 	}
 
 	cresp := resp.ContainerResponses[0]
-	if cresp.Envs["VXPU_DEVICE_PCI_0"] != testBDF || cresp.Envs["CUDA_DEVICE_MEMORY_LIMIT_0"] != "4096m" ||
+	if cresp.Envs["VXPU_DEVICE_PCI_0"] != testBDF || cresp.Envs["CUDA_DEVICE_MEMORY_LIMIT_0"] != "4352m" ||
 		cresp.Envs["CUDA_DEVICE_MEMORY_SHARED_CACHE"] != vxpuCacheFile || cresp.Envs["VXPU_ACCOUNT_DRIVER_MEMORY"] != "1" {
 		t.Errorf("envs %v", cresp.Envs)
 	}
@@ -394,6 +394,34 @@ func TestHAMIMemorySliceRespectsDriverMemoryEnv(t *testing.T) {
 		if _, ok := resp.Envs[env.Name]; ok {
 			t.Errorf("plugin overrides explicit env %+v", env)
 		}
+		// Without driver accounting (or when only kubelet knows) the reserve stays booked.
+		if got := resp.Envs["CUDA_DEVICE_MEMORY_LIMIT_0"]; got != "4096m" {
+			t.Errorf("env %+v: limit %q, want 4096m", env, got)
+		}
+	}
+}
+
+// With driver accounting the quota already holds the driver memory the reserve
+// was booked for, so the container gets the whole booking.
+func TestHAMIMemorySliceDriverAccountingUsesReserve(t *testing.T) {
+	uuid := hamiCardUUID(testNode, testBDF)
+	f := newAllocFixture(t, ";"+uuid+",Intel,4352,0,1:;", nil)
+	ctr := &f.pod.Spec.Containers[1]
+	devices := []hamiDevice{{uuid: uuid, memMiB: 4352, shareMode: shareModeMemSlicing}}
+
+	for _, env := range [][]corev1.EnvVar{
+		nil,
+		{{Name: "VXPU_ACCOUNT_DRIVER_MEMORY", Value: "1"}},
+		{{Name: "VXPU_ACCOUNT_DRIVER_MEMORY", Value: "TRUE"}},
+	} {
+		ctr.Env = env
+		resp, err := f.dp.vgpuContainerResponse(f.pod, ctr, devices)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := resp.Envs["CUDA_DEVICE_MEMORY_LIMIT_0"]; got != "4352m" {
+			t.Errorf("env %+v: limit %q, want 4352m", env, got)
+		}
 	}
 }
 
@@ -407,7 +435,14 @@ func TestHAMIAllocateFailureReleasesLock(t *testing.T) {
 				corev1.ResourceList{nvidiaGPUResource: resource.MustParse("1")})
 		},
 		"booked memory below the reserve": func(t *testing.T) allocFixture {
-			return newAllocFixture(t, ";"+hamiCardUUID(testNode, testBDF)+",Intel,256,0,1:;", nil)
+			f := newAllocFixture(t, ";"+hamiCardUUID(testNode, testBDF)+",Intel,256,0,1:;", nil)
+			// The reserve is only held back without driver accounting.
+			f.pod.Spec.Containers[1].Env = []corev1.EnvVar{{Name: "VXPU_ACCOUNT_DRIVER_MEMORY", Value: "0"}}
+			if _, err := f.client.CoreV1().Pods("app").Update(context.Background(), f.pod, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+
+			return f
 		},
 		"quota without libvxpu": func(t *testing.T) allocFixture {
 			f := newAllocFixture(t, ";"+hamiCardUUID(testNode, testBDF)+",Intel,4096,0,1:;", nil)

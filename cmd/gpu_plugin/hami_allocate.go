@@ -230,6 +230,14 @@ func (dp *devicePlugin) vgpuContainerResponse(pod *corev1.Pod, ctr *corev1.Conta
 		return nil, err
 	}
 
+	// HAMi books the reserve for the driver memory libvxpu cannot see. When the
+	// quota counts driver memory too, that memory is inside the quota, so the
+	// reserve goes to the container instead of being held back a second time.
+	accountDriver := driverMemoryAccounting(ctr)
+	if accountDriver {
+		reserve = 0
+	}
+
 	for i, d := range devs {
 		card, ok := cards[d.uuid]
 		if !ok {
@@ -321,6 +329,32 @@ func (dp *devicePlugin) injectVXPU(cresp *pluginapi.ContainerAllocateResponse, p
 	}
 
 	return nil
+}
+
+// driverMemoryAccounting reports whether libvxpu will count driver memory in
+// the container's quota: the plugin's default when the container does not set
+// VXPU_ACCOUNT_DRIVER_MEMORY, otherwise the value it sets, read as libvxpu
+// reads it. A value from valueFrom is only known to kubelet, so it counts as
+// off and the container keeps the smaller quota.
+func driverMemoryAccounting(ctr *corev1.Container) bool {
+	for _, env := range ctr.Env {
+		if env.Name != vxpuDriverMemoryEnv {
+			continue
+		}
+
+		if env.ValueFrom != nil {
+			return false
+		}
+
+		switch strings.ToLower(env.Value) {
+		case "1", "true", "on", "yes":
+			return true
+		default:
+			return false
+		}
+	}
+
+	return true
 }
 
 // controlDisabled mirrors HAMi's CUDA_DISABLE_CONTROL=true opt-out: libvxpu
